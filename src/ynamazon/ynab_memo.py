@@ -1,10 +1,16 @@
 """Functions for truncating and summarizing memos to fit YNAB's character limit."""
 
+from __future__ import annotations
+
 import re
-from typing import Optional
 
 from loguru import logger
-from openai import APIError, AuthenticationError, OpenAI, RateLimitError  # pyright: ignore[reportMissingImports]
+
+try:
+    from openai import APIError, AuthenticationError, OpenAI, RateLimitError  # pyright: ignore[reportMissingImports]
+except ImportError:  # pragma: no cover - exercised in non-AI installs
+    APIError = AuthenticationError = RateLimitError = Exception  # type: ignore[assignment,misc]
+    OpenAI = None  # type: ignore[assignment]
 
 from ynamazon import USER_AGENT
 from ynamazon.prompts import (
@@ -20,11 +26,26 @@ from .exceptions import InvalidOpenAIAPIKey, MissingOpenAIAPIKey, OpenAIEmptyRes
 YNAB_MEMO_LIMIT = 500  # YNAB's character limit for memos
 
 
+def _create_openai_client() -> OpenAI | None:  # type: ignore[valid-type]
+    """Create an OpenAI client when AI dependencies and credentials are available."""
+    if settings.openai_api_key is None or not settings.openai_api_key.get_secret_value():
+        raise MissingOpenAIAPIKey("OpenAI API key not found")
+
+    if OpenAI is None:
+        logger.error("OpenAI package not installed")
+        return None
+
+    return OpenAI(
+        api_key=settings.openai_api_key.get_secret_value(),
+        default_headers={"User-Agent": USER_AGENT},
+    )
+
+
 def generate_ai_summary(
     items: list[str],
     order_url: str,
-    order_total: Optional[str] = None,
-    transaction_amount: Optional[str] = None,
+    order_total: str | None = None,
+    transaction_amount: str | None = None,
     max_length: int = YNAB_MEMO_LIMIT,
 ) -> str | None:
     """Uses OpenAI to generate a concise human-readable memo that fits within the character limit.
@@ -45,15 +66,9 @@ def generate_ai_summary(
         OpenAIEmptyResponseError: If OpenAI returns an empty or invalid response
         Exception: For other OpenAI API errors
     """
-    # Check if OpenAI key is available
-    if settings.openai_api_key is None or not settings.openai_api_key.get_secret_value():
-        raise MissingOpenAIAPIKey("OpenAI API key not found")
-
-    # Create client
-    client = OpenAI(
-        api_key=settings.openai_api_key.get_secret_value(),
-        default_headers={"User-Agent": USER_AGENT},
-    )
+    client = _create_openai_client()
+    if client is None:
+        return None
 
     # Prepare content for summarization
     partial_order_note = ""
@@ -212,6 +227,22 @@ def _truncate_item_lines(item_lines: list[str], available_space: int) -> list[st
     return truncated_items
 
 
+def _hard_truncate_memo(memo: str) -> str:
+    """Truncate unstructured memo text while preserving the order marker when present."""
+    if len(memo) <= YNAB_MEMO_LIMIT:
+        return memo
+
+    marker_match = re.search(r"(\s*\|\s*Order\s+#[\w-]+)$", memo)
+    suffix = marker_match.group(1) if marker_match else ""
+    ellipsis = "..."
+    available_space = YNAB_MEMO_LIMIT - len(suffix) - len(ellipsis)
+
+    if available_space <= 0:
+        return (memo[: YNAB_MEMO_LIMIT - len(ellipsis)] + ellipsis)[:YNAB_MEMO_LIMIT]
+
+    return f"{memo[:available_space].rstrip()}{ellipsis}{suffix}"
+
+
 def truncate_memo(memo: str) -> str:
     """Truncate a memo to fit within YNAB's character limit while preserving important information."""
     if len(memo) <= YNAB_MEMO_LIMIT:
@@ -219,6 +250,8 @@ def truncate_memo(memo: str) -> str:
 
     # Extract the URL first
     url_line = extract_order_url(memo)
+    if not url_line:
+        return _hard_truncate_memo(memo)
 
     # Strip all markdown formatting
     clean_memo = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", memo)  # Remove markdown links
@@ -247,7 +280,7 @@ def truncate_memo(memo: str) -> str:
     final_lines.extend(truncated_items)
     final_lines.append(url_line)
 
-    return "\n".join(final_lines)
+    return _hard_truncate_memo("\n".join(final_lines))
 
 
 def summarize_memo_with_ai(memo: str, order_url: str) -> str:

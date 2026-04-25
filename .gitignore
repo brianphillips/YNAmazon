@@ -179,6 +179,12 @@ cython_debug/
 .pypirc
 
 *.env_*
+.env-*
+!.env-template
+
+# Local Docker runtime state
+.docker/
+docker-compose.yml
 
 # MemPalace per-project files (issue #185)
 mempalace.yaml

@@ -24,8 +24,8 @@ from ynamazon import USER_AGENT
 from ynamazon.base import ListRootModel
 from ynamazon.exceptions import YnabSetupError
 from ynamazon.settings import settings
+from ynamazon.ynab_memo import YNAB_MEMO_LIMIT, truncate_memo
 
-YNAB_MEMO_LIMIT = 500
 _RATE_LIMIT_DELAYS = (60, 120, 240)  # seconds between retries on 429
 
 _P = ParamSpec("_P")
@@ -309,35 +309,14 @@ def update_ynab_transaction(
         transaction=ExistingTransaction.model_validate(transaction.to_dict())
     )
 
-    # Convert memo to string if it's a MultiLineText object
-    memo_str = str(memo)
-
-    # Ensure memo doesn't exceed character limit
+    # Convert memo to string if it's a MultiLineText object and enforce YNAB's memo limit.
+    memo_str = truncate_memo(str(memo))
     if len(memo_str) > YNAB_MEMO_LIMIT:
         logger.warning(
-            f"Memo exceeds {YNAB_MEMO_LIMIT} character limit ({len(memo_str)} chars). Truncating..."
+            f"Memo still exceeds {YNAB_MEMO_LIMIT} character limit after truncation "
+            f"({len(memo_str)} chars). Hard-capping..."
         )
-        # Keep the important parts - first warning line, and the URL at the end
-        lines = memo_str.split("\n")
-
-        # Extract the URL at the end (it must be preserved)
-        url_line = lines[-1]
-
-        # Keep the warning header if it exists
-        header = ""
-        if len(lines) > 0 and "-This transaction doesn" in lines[0]:
-            header = lines[0] + "\n\n"
-
-        # Calculate remaining space for content
-        remaining_space = YNAB_MEMO_LIMIT - len(header) - len(url_line) - 4  # 4 chars for "...\n"
-
-        # Get middle content (item list) and truncate if needed
-        middle_content = "\n".join(lines[1:-1])
-        if len(middle_content) > remaining_space:
-            middle_content = middle_content[:remaining_space] + "..."
-
-        # Combine the parts to stay under limit
-        memo_str = f"{header}{middle_content}\n{url_line}"
+        memo_str = memo_str[:YNAB_MEMO_LIMIT]
 
     logger.debug(f"Updating YNAB transaction {transaction.id} with memo length {len(memo_str)}")
     data.transaction.memo = memo_str
