@@ -1,19 +1,24 @@
 import functools
+import json
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
+from amazonorders.conf import AmazonOrdersConfig
 from amazonorders.entity.item import Item
 from amazonorders.entity.order import Order
 from amazonorders.session import AmazonSession
+from bs4 import BeautifulSoup
 from faker import Faker
 from pydantic import SecretStr
 
 from ynamazon.amazon_transactions import (  # type: ignore[import-untyped]
     AmazonConfig,
     AmazonTransactionRetriever,
+    AmazonTransactionWithOrderInfo,
 )
 
 if TYPE_CHECKING:
@@ -166,6 +171,60 @@ def test_fetch_amazon_order_history_several_items(
     assert len(result) == 1
     assert len(result[0].items) == 5
     assert result[0].order_number == "567"
+
+
+@pytest.mark.parametrize("amount, expected_total", [("-$12.34", "12.34"), ("$12.34", "-12.34")])
+def test_fetch_transactions_from_embedded_page_data(mock_session, amount, expected_total):
+    """New Amazon pages without a transaction form still produce signed YNAB amounts."""
+    order_number = "123-1234567-1234567"
+    completed_date = date.today()
+    page_data = {
+        "props": {
+            "pageProps": {
+                "state": {
+                    "transactionResponseState": {
+                        "visibleTransactionResponse": {
+                            "transactionList": [
+                                {
+                                    "formattedDate": completed_date.strftime("%B %d, %Y"),
+                                    "formattedAmount": amount,
+                                    "orderData": [{"orderDisplayString": f"Order #{order_number}"}],
+                                }
+                            ]
+                        },
+                        "hasMore": False,
+                    }
+                }
+            }
+        }
+    }
+    mock_session.config = AmazonOrdersConfig()
+    mock_session.debug = False
+    mock_session.post.return_value.parsed = BeautifulSoup(
+        f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(page_data)}</script>',
+        "html.parser",
+    )
+    retriever = _make_retriever(years=[str(completed_date.year)])
+    with patch.object(retriever, "_session", return_value=mock_session):
+        transactions = retriever._amazon_transactions()
+
+    assert len(transactions) == 1
+    order = MagicMock(spec=Order)
+    order.order_number = order_number
+    order.grand_total = Decimal("12.34")
+    order.order_details_link = (
+        f"https://www.amazon.com/gp/your-account/order-details?orderID={order_number}"
+    )
+    order.items = []
+    result = AmazonTransactionWithOrderInfo.from_transaction_and_orders(
+        {order_number: order}, transactions[0]
+    )
+    assert result.completed_date == completed_date
+    assert result.order_number == order_number
+    assert result.transaction_total.quantize(Decimal("0.01")) == Decimal(expected_total)
+    mock_session.post.assert_called_once_with(
+        mock_session.config.constants.TRANSACTION_HISTORY_URL, data=None
+    )
 
 
 class TestCachePath:

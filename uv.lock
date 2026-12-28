@@ -11,7 +11,7 @@ overrides = [{ name = "pillow", specifier = ">=10.0.0" }]
 
 [[package]]
 name = "amazon-orders"
-version = "4.2.1"
+version = "4.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beautifulsoup4" },
@@ -22,9 +22,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/ec/02954b785f739f62e24100258e6487000720be79d5e75a937fecde43cc3a/amazon_orders-4.2.1.tar.gz", hash = "sha256:5aa3b5aea9befdb8be978dc7bf585b3b893cb398ac96f6579163ee9a9fe1e162", size = 50585, upload-time = "2026-05-08T22:25:27.659Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/85/4d/bff9b6034f068eff13c4b4bbcaf178d1413fef354721cecbc886c9434ef1/amazon_orders-4.12.0.tar.gz", hash = "sha256:ea8d95b6657168974952f08bd3e0e630786f193b570c4ccfd749073d56b35147", size = 112570, upload-time = "2026-10-23T19:45:07.536Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/50/94b2873dc87614cabeea4d1890c7f422f62d5eff6d3ff34ade21e06cbb75/amazon_orders-4.2.1-py3-none-any.whl", hash = "sha256:42e2281f23a554f80300e1c325b15505ed2af5d28b9d9b627cc75f2a69550206", size = 52513, upload-time = "2026-05-08T22:25:26.448Z" },
+    { url = "https://files.pythonhosted.org/packages/43/55/2ea147f9a4a48dc1cc48dbdc9f3be8e36103969650f6e8acac61dda823d4/amazon_orders-4.12.0-py3-none-any.whl", hash = "sha256:90dbf4781c2fe6c5a84a567965a6445ac47ae0c681763e40700ff9521961e09b", size = 118956, upload-time = "2026-10-23T19:45:06.36Z" },
 ]
 
 [[package]]
@@ -1298,7 +1298,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "amazon-orders", specifier = ">=3.2.15" },
+    { name = "amazon-orders", specifier = ">=4.9.4,<5" },
     { name = "apprise", specifier = ">=1.11.0,<2" },
     { name = "cache-decorator", specifier = ">=2.2.0" },
     { name = "furl", specifier = ">=2.1.4" },
