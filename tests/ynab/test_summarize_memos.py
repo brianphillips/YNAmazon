@@ -200,6 +200,7 @@ def test_summarize_existing_memos_sleeps_between_requests() -> None:
         patch("ynamazon.main.Payees.get_by_budget", return_value=mock_payees),
         patch("ynamazon.main.TempYnabTransactions.get_by_payee", return_value=txs),
         patch("ynamazon.main.process_memo", return_value="Short item | Order #111-1111111-1111111"),
+        patch("ynamazon.main.time.monotonic", side_effect=[100.0, 101.5, 104.5]),
         patch("ynamazon.main.time.sleep") as mock_sleep,
     ):
         summarize_existing_memos(
@@ -210,7 +211,44 @@ def test_summarize_existing_memos_sleeps_between_requests() -> None:
             dry_run=True,
         )
 
-    mock_sleep.assert_called_once_with(4.5)
+    mock_sleep.assert_called_once_with(3.0)
+
+
+def test_summarize_existing_memos_skips_sleep_when_elapsed_exceeds_delay() -> None:
+    payee = Payee.model_construct(id="payee-amazon", name="Amazon", deleted=False)
+    txs = TempYnabTransactions(
+        [
+            _make_transaction(
+                "tx-1",
+                date(2026, 12, 24),
+                ("First verbose Amazon item description " * 5) + " | Order #111-1111111-1111111",
+            ),
+            _make_transaction(
+                "tx-2",
+                date(2026, 12, 25),
+                ("Second verbose Amazon item description " * 5) + " | Order #111-2222222-2222222",
+            ),
+        ]
+    )
+    mock_payees = MagicMock()
+    mock_payees.get_named_payee.return_value = payee
+
+    with (
+        patch("ynamazon.main.Payees.get_by_budget", return_value=mock_payees),
+        patch("ynamazon.main.TempYnabTransactions.get_by_payee", return_value=txs),
+        patch("ynamazon.main.process_memo", return_value="Short item | Order #111-1111111-1111111"),
+        patch("ynamazon.main.time.monotonic", side_effect=[100.0, 106.0, 106.0]),
+        patch("ynamazon.main.time.sleep") as mock_sleep,
+    ):
+        summarize_existing_memos(
+            ynab_config=Configuration(access_token="test-token"),
+            budget_id="budget-1",
+            min_length=80,
+            delay=4.5,
+            dry_run=True,
+        )
+
+    mock_sleep.assert_not_called()
 
 
 def test_generate_ai_summary_retries_on_transient_errors(monkeypatch) -> None:

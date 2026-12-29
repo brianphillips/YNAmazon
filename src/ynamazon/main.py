@@ -329,16 +329,20 @@ def summarize_existing_memos(  # noqa: C901
     result.ynab_count = len(candidates)
     console.print(f"[cyan]Found {len(candidates)} Amazon memo(s) eligible for summarization.[/]")
 
-    for index, ynab_tran in enumerate(candidates):
-        if index > 0 and delay > 0:
-            time.sleep(delay)
-
+    last_ai_call: float | None = None
+    for ynab_tran in candidates:
         current_memo = ynab_tran.memo or ""
         console.print(
             f"[cyan]{ynab_tran.var_date} ${ynab_tran.amount / -1000:.2f}[/] "
             f"([dim]{len(current_memo)} chars[/])"
         )
 
+        if last_ai_call is not None and delay > 0:
+            remaining = delay - (time.monotonic() - last_ai_call)
+            if remaining > 0:
+                time.sleep(remaining)
+
+        last_ai_call = time.monotonic()
         new_memo = process_memo(current_memo, force_ai=True)
         if new_memo == current_memo:
             console.print("[dim]No changes produced; skipping.[/]\n")
