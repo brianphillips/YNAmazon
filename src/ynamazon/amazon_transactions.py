@@ -95,19 +95,21 @@ class AmazonTransactionRetriever:
         self,
         amazon_config: AmazonConfig,
         order_years: list[str] | None = None,
-        transaction_days: int = 31,
+        transaction_days: int | None = None,
         force_refresh_amazon: bool = False,
     ):
         """Initialize an AmazonTransactionRetriever.
 
         amazon_config (AmazonConfig): Configuration for Amazon, primarily credentials
         order_years (list[int] | None): A list of years to fetch transactions for. `None` for the current year.
-        transaction_days (int): Number of days to fetch transactions for. Defaults to 31.
+        transaction_days (int | None): Number of days to fetch transactions for. Defaults to amazon_config.transaction_days.
         force_refresh_amazon (bool): Refresh cache by fetching transactions directly from Amazon.
         """
         self.amazon_config = amazon_config
         self.order_years = self.__class__._normalized_years(order_years)
-        self.transaction_days = transaction_days
+        self.transaction_days = (
+            transaction_days if transaction_days is not None else amazon_config.transaction_days
+        )
         self.force_refresh_amazon = force_refresh_amazon
 
         # for memoizing the results of method calls

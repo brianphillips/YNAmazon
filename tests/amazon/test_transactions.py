@@ -227,6 +227,16 @@ def test_fetch_transactions_from_embedded_page_data(mock_session, amount, expect
     )
 
 
+def test_retriever_uses_amazon_config_transaction_days() -> None:
+    config = AmazonConfig(
+        username="test@example.com",
+        password=SecretStr("secret"),
+        transaction_days=90,
+    )
+    retriever = AmazonTransactionRetriever(amazon_config=config)
+    assert retriever.transaction_days == 90
+
+
 class TestCachePath:
     """Test AMAZON_CACHE_DIR env var controls cache path construction.
 

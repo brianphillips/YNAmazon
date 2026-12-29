@@ -109,7 +109,9 @@ def process_transactions(  # noqa: C901
     console.print("[cyan]Starting search for Amazon transactions...[/]")
     try:
         amazon_trans = AmazonTransactionRetriever(
-            amazon_config=amazon_config, force_refresh_amazon=force_refresh_amazon
+            amazon_config=amazon_config,
+            transaction_days=days,
+            force_refresh_amazon=force_refresh_amazon,
         ).get_amazon_transactions()
     except AmazonOrdersAuthError as e:
         raise FatalSyncError(f"Amazon auth error: {e}", sync_result=result) from e
