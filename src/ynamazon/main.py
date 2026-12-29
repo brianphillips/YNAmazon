@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from difflib import unified_diff
@@ -272,6 +273,7 @@ def summarize_existing_memos(  # noqa: C901
     since: date | None = None,
     min_length: int = 80,
     limit: int | None = None,
+    delay: float = 0.0,
     dry_run: bool = False,
     non_interactive: bool = False,
 ) -> SyncResult:
@@ -327,7 +329,10 @@ def summarize_existing_memos(  # noqa: C901
     result.ynab_count = len(candidates)
     console.print(f"[cyan]Found {len(candidates)} Amazon memo(s) eligible for summarization.[/]")
 
-    for ynab_tran in candidates:
+    for index, ynab_tran in enumerate(candidates):
+        if index > 0 and delay > 0:
+            time.sleep(delay)
+
         current_memo = ynab_tran.memo or ""
         console.print(
             f"[cyan]{ynab_tran.var_date} ${ynab_tran.amount / -1000:.2f}[/] "

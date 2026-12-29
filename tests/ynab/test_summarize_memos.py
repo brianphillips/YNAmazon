@@ -175,3 +175,70 @@ def test_render_memo_diff_separates_single_line_memos() -> None:
     lines = diff.splitlines()
     assert "-Old long memo | Order #123" in lines
     assert "+Short memo | Order #123" in lines
+
+
+def test_summarize_existing_memos_sleeps_between_requests() -> None:
+    payee = Payee.model_construct(id="payee-amazon", name="Amazon", deleted=False)
+    txs = TempYnabTransactions(
+        [
+            _make_transaction(
+                "tx-1",
+                date(2026, 12, 24),
+                ("First verbose Amazon item description " * 5) + " | Order #111-1111111-1111111",
+            ),
+            _make_transaction(
+                "tx-2",
+                date(2026, 12, 25),
+                ("Second verbose Amazon item description " * 5) + " | Order #111-2222222-2222222",
+            ),
+        ]
+    )
+    mock_payees = MagicMock()
+    mock_payees.get_named_payee.return_value = payee
+
+    with (
+        patch("ynamazon.main.Payees.get_by_budget", return_value=mock_payees),
+        patch("ynamazon.main.TempYnabTransactions.get_by_payee", return_value=txs),
+        patch("ynamazon.main.process_memo", return_value="Short item | Order #111-1111111-1111111"),
+        patch("ynamazon.main.time.sleep") as mock_sleep,
+    ):
+        summarize_existing_memos(
+            ynab_config=Configuration(access_token="test-token"),
+            budget_id="budget-1",
+            min_length=80,
+            delay=4.5,
+            dry_run=True,
+        )
+
+    mock_sleep.assert_called_once_with(4.5)
+
+
+def test_generate_ai_summary_retries_on_transient_errors(monkeypatch) -> None:
+    from pydantic import SecretStr
+
+    from ynamazon.ynab_memo import generate_ai_summary
+
+    monkeypatch.setattr(settings, "openai_api_key", SecretStr("test-key"))
+    monkeypatch.setattr(settings, "openai_model", "gemini-3.5-flash-lite")
+
+    mock_response = MagicMock()
+    mock_response.choices = [MagicMock(message=MagicMock(content="Short summary"))]
+
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.side_effect = [
+        ConnectionError("temporary blip"),
+        mock_response,
+    ]
+
+    with (
+        patch("ynamazon.ynab_memo._create_openai_client", return_value=mock_client),
+        patch("ynamazon.ynab_memo.time.sleep") as mock_sleep,
+    ):
+        result = generate_ai_summary(
+            items=["Some verbose Amazon item"],
+            order_url="| Order #111-1234567-1234567",
+        )
+
+    assert result == "Short summary"
+    assert mock_client.chat.completions.create.call_count == 2
+    mock_sleep.assert_called_once_with(2.0)

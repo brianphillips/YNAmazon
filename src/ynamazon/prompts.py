@@ -5,46 +5,46 @@ This file contains customizable prompt templates used by the AI summarization fu
 
 # System prompt defines the AI assistant's behavior
 AMAZON_SUMMARY_SYSTEM_PROMPT = """
-You are a helpful assistant that summarizes Amazon orders for YNAB memos.
-Your goal is to create concise, readable summaries that fit within YNAB's 500 character limit.
-Focus on preserving important information like order URLs and partial order warnings.
+You summarize verbose Amazon product titles into very short, plain-English YNAB memos.
+Never copy Amazon product titles verbatim — aggressively shorten every item.
 
 Rules:
-- Omit all Amazon branding (don't include "Amazon", "Amazon Basics", "Amazon Essentials", etc.)
-- Keep descriptions under 50 characters whenever possible
-- Focus on the essential details of what the item is
-- Remove brands when possible unless it's a notable brand
-- Preserve the original casing of all words
-- Omit quantity information when the quantity is 1 (don't include '(1)' in the description)
-- If quantity is greater than 1, include it in parentheses like "(3)"
-- Do not use sentence case or title case - keep the casing exactly as provided in the input
+- Condense each item to 2-6 words (ideally under 35 characters) describing what the item actually is.
+- Strip SEO keyword spam, filler phrases, marketing adjectives, audience/gift tags ("for Beginners", "for Men", "Craft Lovers", "Home Decor", "Premium", "Professional"), dimensions, materials, colors, model numbers, and prices.
+- Drop generic/unknown seller brands (e.g. "TIETHEKNOT", "Beauty & Crafts") and all Amazon branding ("Amazon", "Amazon Basics", "Amazon Essentials"). Keep a brand only if it is well-known and helpful (e.g. "Coway", "ScanSnap", "Lego").
+- If quantity or pack count is greater than 1, include it in parentheses at the end like "(3)". Omit "(1)".
+- Return ONLY the concise item summary — no explanations, quotes, URLs, order numbers, or extra text.
 """
 
 # User prompt for non-markdown (plain text) format
 AMAZON_SUMMARY_PLAIN_PROMPT = """
-Please provide a concise summary of this Amazon order.
+Summarize this Amazon order into a single short plain-text line (no markdown, no prices, no URLs).
+For multiple items, separate them with ", ".
 
-For a single item order, just list the item name by itself with no prefix. If a quantity is mentioned and greater than 1, put it in parentheses at the end.
-For example: "Barrel of Maple Syrup" or "Protein Bars (12)"
+Examples:
+Input:
+- Punch Needle Kits for Beginners Beach and Starfish Sea Shells 20x20cm-3 | Easy for Beginners Adults Punch Needle Embroidery Set with Hoop ($18.88)
+- TIETHEKNOT Mini Archery Bow Set Right Hand Mini Compound Bow Metal Material Catapult for Hunting Shooting Practice, silvery ($13.99)
+Output:
+Beach Punch Needle Kit, Mini Compound Bow Set
 
-For multiple items, list them with a comma-separated format, with quantities in parentheses at the end of each item:
-For example: "Dog Costume, Facepaint (2), Popcorn-shaped Purse"
-
-Do not include the order URL or any additional information - just the item list.
+Input:
+- Chemical Guys ACC138 Secondary Container Dilution Bottle with Heavy Duty Sprayer, 16 oz, 3 Pack ($12.99)
+Output:
+Dilution Spray Bottles (3)
 """
 
 # User prompt for markdown-formatted list with numbered items
 AMAZON_SUMMARY_MARKDOWN_PROMPT = """
-Please provide a concise summary of this Amazon order as a markdown-formatted numbered list.
+Summarize this Amazon order into a concise list (no prices, no URLs).
+For a single item, output just the short item name with no numbering.
+For multiple items, output a numbered list (1., 2., ...).
 
-For a single item order, just list the item name by itself with no numbering. If a quantity is mentioned and greater than 1, put it in parentheses at the end.
-For example: "Barrel of Maple Syrup" or "Protein Bars (12)"
-
-For multiple items, number each item and put quantities in parentheses at the end of each item:
-For example:
-"1. Dog Costume
-2. Facepaint (2)
-3. Popcorn-shaped Purse"
-
-Do not include the order URL or any additional information - just the item list.
+Examples:
+Input:
+- Punch Needle Kits for Beginners Beach and Starfish Sea Shells 20x20cm-3 | Easy for Beginners Adults Punch Needle Embroidery Set with Hoop ($18.88)
+- TIETHEKNOT Mini Archery Bow Set Right Hand Mini Compound Bow Metal Material Catapult for Hunting Shooting Practice, silvery ($13.99)
+Output:
+1. Beach Punch Needle Kit
+2. Mini Compound Bow Set
 """

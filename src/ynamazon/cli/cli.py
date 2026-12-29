@@ -261,6 +261,13 @@ def summarize_memos_command(
         int | None,
         Option("--limit", help="Maximum number of eligible transactions to process"),
     ] = None,
+    delay: Annotated[
+        float,
+        Option(
+            "--delay",
+            help="Seconds to wait between AI requests (e.g. 4.5 for 15 RPM free-tier limits)",
+        ),
+    ] = 0.0,
     dry_run: Annotated[
         bool,
         Option(
@@ -292,6 +299,7 @@ def summarize_memos_command(
         since=since_date,
         min_length=min_length,
         limit=limit,
+        delay=delay,
         dry_run=dry_run,
         non_interactive=yes,
     )

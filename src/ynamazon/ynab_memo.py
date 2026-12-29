@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import re
+import time
 
 from loguru import logger
 
 try:
-    from openai import APIError, AuthenticationError, OpenAI, RateLimitError  # pyright: ignore[reportMissingImports]
+    from openai import (  # pyright: ignore[reportMissingImports]
+        APIConnectionError,
+        APIError,
+        APITimeoutError,
+        AuthenticationError,
+        InternalServerError,
+        OpenAI,
+        RateLimitError,
+    )
 except ImportError:  # pragma: no cover - exercised in non-AI installs
-    APIError = AuthenticationError = RateLimitError = Exception  # type: ignore[assignment,misc]
+    APIConnectionError = APIError = APITimeoutError = AuthenticationError = (  # type: ignore[assignment,misc]
+        InternalServerError
+    ) = RateLimitError = Exception  # type: ignore[assignment,misc]
     OpenAI = None  # type: ignore[assignment]
 
 from ynamazon import USER_AGENT
@@ -24,6 +35,7 @@ from .exceptions import InvalidOpenAIAPIKey, MissingOpenAIAPIKey, OpenAIEmptyRes
 
 # Constants
 YNAB_MEMO_LIMIT = 500  # YNAB's character limit for memos
+_AI_RETRY_DELAYS = (2.0, 4.0, 8.0)  # Backoff delays (seconds) for transient 429/5xx AI errors
 
 
 def _create_openai_client() -> OpenAI | None:  # type: ignore[valid-type]
@@ -47,6 +59,50 @@ def _create_openai_client() -> OpenAI | None:  # type: ignore[valid-type]
         api_key=settings.openai_api_key.get_secret_value(),
         default_headers={"User-Agent": USER_AGENT},
     )
+
+
+def _call_chat_completion_with_retry(
+    client: OpenAI,  # type: ignore[valid-type]
+    model: str,
+    full_prompt: str,
+):
+    """Call chat.completions.create with exponential backoff on transient 429/5xx errors."""
+    transient_errors = (
+        RateLimitError,
+        InternalServerError,
+        APIConnectionError,
+        APITimeoutError,
+        ConnectionError,
+        TimeoutError,
+    )
+
+    for attempt in range(len(_AI_RETRY_DELAYS) + 1):
+        try:
+            return client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": AMAZON_SUMMARY_SYSTEM_PROMPT},
+                    {"role": "user", "content": full_prompt},
+                ],
+            )
+        except AuthenticationError as e:
+            raise InvalidOpenAIAPIKey("Invalid OpenAI API key") from e
+        except transient_errors as e:
+            if attempt < len(_AI_RETRY_DELAYS):
+                delay = _AI_RETRY_DELAYS[attempt]
+                logger.warning(
+                    f"Transient AI API error ({type(e).__name__}); retrying in {delay:.0f}s "
+                    f"(attempt {attempt + 1}/{len(_AI_RETRY_DELAYS)})"
+                )
+                time.sleep(delay)
+                continue
+            logger.error(f"AI API error after retries: {type(e).__name__}: {e}")
+            return None
+        except APIError as e:
+            logger.error(f"OpenAI API error: {type(e).__name__}: {e}")
+            return None
+
+    return None
 
 
 def generate_ai_summary(
@@ -95,28 +151,10 @@ def generate_ai_summary(
 
     # Add the items to the prompt
     full_prompt = f"{user_prompt}\n\nOrder Details:\n{items_text}"
-
     model = settings.openai_model.strip() or "gpt-4o-mini"
 
-    try:
-        # Get the response from OpenAI
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": AMAZON_SUMMARY_SYSTEM_PROMPT},
-                {"role": "user", "content": full_prompt},
-            ],
-        )
-    except AuthenticationError as e:
-        raise InvalidOpenAIAPIKey("Invalid OpenAI API key") from e
-    except RateLimitError:
-        logger.error("OpenAI API rate limit exceeded")
-        return None
-    except APIError as e:
-        logger.error(f"OpenAI API error: {type(e).__name__}")
-        return None
-    except (ConnectionError, TimeoutError) as e:
-        logger.error(f"Network error calling OpenAI API: {type(e).__name__}")
+    response = _call_chat_completion_with_retry(client, model, full_prompt)
+    if response is None:
         return None
 
     # Check for empty response
