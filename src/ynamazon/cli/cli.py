@@ -1,6 +1,6 @@
 # ruff: noqa: D212, D415
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 import apprise
@@ -15,7 +15,7 @@ from ynab.configuration import Configuration
 
 from ynamazon.amazon_transactions import AmazonConfig, AmazonTransactionRetriever
 from ynamazon.exceptions import FatalSyncError, TransientSyncError
-from ynamazon.main import SyncResult, process_transactions
+from ynamazon.main import SyncResult, process_transactions, summarize_existing_memos
 from ynamazon.retry import retry_on_transient
 from ynamazon.settings import settings
 from ynamazon.ynab_transactions import get_ynab_transactions
@@ -223,6 +223,77 @@ def ynamazon(
         budget_id=ynab_budget_id,
         dry_run=dry_run,
         force=force,
+    )
+
+
+@cli.command("summarize-memos")
+def summarize_memos_command(
+    ynab_api_key: Annotated[
+        str | None,
+        Argument(
+            help="YNAB API key",
+            default_factory=lambda: settings.ynab_api_key.get_secret_value(),
+        ),
+    ],
+    ynab_budget_id: Annotated[
+        str | None,
+        Argument(
+            help="YNAB Budget ID",
+            default_factory=lambda: settings.ynab_budget_id.get_secret_value(),
+        ),
+    ],
+    days: Annotated[
+        int | None,
+        Option("-d", "--days", help="Only include transactions from the last N days"),
+    ] = None,
+    since: Annotated[
+        str | None,
+        Option("--since", help="Only include transactions on or after YYYY-MM-DD"),
+    ] = None,
+    min_length: Annotated[
+        int,
+        Option(
+            "--min-length",
+            help="Only summarize memos at least this many characters long (0 for all)",
+        ),
+    ] = 80,
+    limit: Annotated[
+        int | None,
+        Option("--limit", help="Maximum number of eligible transactions to process"),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        Option(
+            "--dry-run",
+            help="Show diffs without updating YNAB",
+            is_flag=True,
+        ),
+    ] = False,
+    yes: Annotated[
+        bool,
+        Option(
+            "-y",
+            "--yes",
+            help="Update matching transactions without prompting for confirmation",
+            is_flag=True,
+        ),
+    ] = False,
+) -> None:
+    """
+    [bold cyan]Summarize existing Amazon memos in YNAB using AI (no Amazon login needed).[/]
+
+    [yellow i]Uses OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL from .env.[/]
+    """
+    since_date = date.fromisoformat(since) if since else None
+    summarize_existing_memos(
+        ynab_config=Configuration(access_token=ynab_api_key),
+        budget_id=ynab_budget_id,
+        days=days,
+        since=since_date,
+        min_length=min_length,
+        limit=limit,
+        dry_run=dry_run,
+        non_interactive=yes,
     )
 
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from difflib import unified_diff
 from typing import TYPE_CHECKING
 
@@ -25,14 +26,12 @@ from ynamazon.exceptions import FatalSyncError, TransientSyncError, YnabSetupErr
 from ynamazon.settings import settings
 from ynamazon.ynab_transactions import default_configuration as ynab_configuration
 from ynamazon.ynab_transactions import (
+    Payees,
+    TempYnabTransactions,
     get_ynab_transactions,
     update_ynab_transaction,
 )
-
-try:
-    from ynamazon.ynab_memo import process_memo
-except ImportError:
-    pass
+from ynamazon.ynab_memo import is_amazon_memo, process_memo
 
 if TYPE_CHECKING:
     from ynab.configuration import Configuration
@@ -162,9 +161,8 @@ def process_transactions(  # noqa: C901
         console.print("[bold u green]Memo:[/]")
         console.print(memo_text)
 
-        # Only use the AI processing if OpenAI is installed
-        if "process_memo" in globals():
-            memo_text = process_memo(memo_text)  # pyright: ignore[reportPossiblyUnboundVariable]
+        # Summarize or truncate memo as configured
+        memo_text = process_memo(memo_text)
 
         # Check if dates match within tolerance
         date_diff = abs((amazon_tran.completed_date - ynab_tran.var_date).days)
@@ -256,6 +254,140 @@ def process_transactions(  # noqa: C901
         logger.info(f"Transaction {ynab_tran.id} updated successfully")
         console.print("\n\n")
 
+    return result
+
+
+def summarize_existing_memos(  # noqa: C901
+    ynab_config: "Configuration | None" = None,
+    budget_id: str | None = None,
+    days: int | None = None,
+    since: date | None = None,
+    min_length: int = 80,
+    limit: int | None = None,
+    dry_run: bool = False,
+    non_interactive: bool = False,
+) -> SyncResult:
+    """Summarize existing Amazon transaction memos in YNAB using AI (no Amazon login needed)."""
+    ynab_config = ynab_config or ynab_configuration
+    budget_id = budget_id or settings.ynab_budget_id.get_secret_value()
+
+    result = SyncResult()
+    console = Console()
+
+    if dry_run:
+        console.print("[bold yellow]DRY RUN MODE - No changes will be made[/]")
+
+    try:
+        payees = Payees.get_by_budget(configuration=ynab_config, budget_id=budget_id)
+        amazon_payee = payees.get_named_payee(settings.ynab_payee_name_processing_completed)
+        if amazon_payee is None:
+            raise YnabSetupError(
+                f"Payee '{settings.ynab_payee_name_processing_completed}' not found in YNAB."
+            )
+        ynab_transactions = TempYnabTransactions.get_by_payee(
+            amazon_payee, configuration=ynab_config, budget_id=budget_id
+        )
+    except YnabSetupError as e:
+        console.print(f"[bold red]{e}[/]")
+        return result
+    except (UnauthorizedException, ForbiddenException) as e:
+        raise FatalSyncError(f"YNAB auth error: {e}", sync_result=result) from e
+    except BadRequestException as e:
+        raise FatalSyncError(f"YNAB bad request: {e}", sync_result=result) from e
+    except ServiceException as e:
+        raise TransientSyncError(f"YNAB service error: {e}", sync_result=result) from e
+    except (RequestsConnectionError, RequestsTimeout) as e:
+        raise TransientSyncError(f"YNAB network error: {e}", sync_result=result) from e
+
+    min_date: date | None = since
+    if days is not None:
+        days_cutoff = date.today() - timedelta(days=days)
+        min_date = max(min_date, days_cutoff) if min_date else days_cutoff
+
+    candidates = [
+        t
+        for t in ynab_transactions
+        if t.memo
+        and len(t.memo) >= min_length
+        and (min_date is None or t.var_date >= min_date)
+        and is_amazon_memo(t.memo)
+    ]
+    candidates.sort(key=lambda t: t.var_date, reverse=True)
+    if limit is not None:
+        candidates = candidates[:limit]
+
+    result.ynab_count = len(candidates)
+    console.print(f"[cyan]Found {len(candidates)} Amazon memo(s) eligible for summarization.[/]")
+
+    for ynab_tran in candidates:
+        current_memo = ynab_tran.memo or ""
+        console.print(
+            f"[cyan]{ynab_tran.var_date} ${ynab_tran.amount / -1000:.2f}[/] "
+            f"([dim]{len(current_memo)} chars[/])"
+        )
+
+        new_memo = process_memo(current_memo, force_ai=True)
+        if new_memo == current_memo:
+            console.print("[dim]No changes produced; skipping.[/]\n")
+            result.skipped += 1
+            continue
+
+        result.matched += 1
+        diff_text = "".join(
+            unified_diff(
+                current_memo.splitlines(keepends=True),
+                new_memo.splitlines(keepends=True),
+                fromfile="current",
+                tofile="proposed",
+            )
+        )
+        if diff_text:
+            console.print(Syntax(diff_text, "diff", theme="monokai"))
+
+        if dry_run:
+            console.print("[bold yellow]DRY RUN: Would update this transaction[/]\n")
+            result.skipped += 1
+            continue
+
+        if non_interactive:
+            should_update = True
+        else:
+            should_update = Confirm.ask(
+                "[bold cyan]Update YNAB transaction memo?[/]", console=console
+            )
+
+        if not should_update:
+            console.print("[yellow]Skipping...[/]\n")
+            result.skipped += 1
+            continue
+
+        try:
+            update_ynab_transaction(
+                transaction=ynab_tran,
+                memo=new_memo,
+                payee_id=amazon_payee.id,
+                configuration=ynab_config,
+                budget_id=budget_id,
+            )
+        except BadRequestException as e:
+            logger.error(f"Failed to update transaction {ynab_tran.id}: {e}")
+            result.errors.append(f"YNAB update failed for {ynab_tran.id}: {e}")
+            result.skipped += 1
+            continue
+        except (UnauthorizedException, ForbiddenException) as e:
+            raise FatalSyncError(f"YNAB auth error during update: {e}", sync_result=result) from e
+        except ServiceException as e:
+            raise TransientSyncError(
+                f"YNAB service error during update: {e}", sync_result=result
+            ) from e
+
+        result.updated += 1
+        console.print("[green]Updated successfully.[/]\n")
+
+    console.print(
+        f"[bold green]Done:[/] {result.updated} updated, {result.skipped} skipped "
+        f"(out of {result.ynab_count} eligible)."
+    )
     return result
 
 

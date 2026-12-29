@@ -35,14 +35,18 @@ def _create_openai_client() -> OpenAI | None:  # type: ignore[valid-type]
         logger.error("OpenAI package not installed")
         return None
 
-    client_kwargs: dict[str, object] = {
-        "api_key": settings.openai_api_key.get_secret_value(),
-        "default_headers": {"User-Agent": USER_AGENT},
-    }
-    if settings.openai_base_url and settings.openai_base_url.strip():
-        client_kwargs["base_url"] = settings.openai_base_url.strip()
+    base_url = settings.openai_base_url.strip() if settings.openai_base_url else ""
+    if base_url:
+        return OpenAI(
+            api_key=settings.openai_api_key.get_secret_value(),
+            default_headers={"User-Agent": USER_AGENT},
+            base_url=base_url,
+        )
 
-    return OpenAI(**client_kwargs)
+    return OpenAI(
+        api_key=settings.openai_api_key.get_secret_value(),
+        default_headers={"User-Agent": USER_AGENT},
+    )
 
 
 def generate_ai_summary(
@@ -233,12 +237,17 @@ def _truncate_item_lines(item_lines: list[str], available_space: int) -> list[st
     return truncated_items
 
 
+_ORDER_MARKER_RE = re.compile(r"(\s*\|\s*Order\s+#[\w-]+)$")
+_PARTIAL_PREFIX_RE = re.compile(r"^(\[Partial\s*-\s*order total\s*\$[\d.,]+\])\s*")
+_PRICED_ITEM_SEP_RE = re.compile(r"(\(\$[\d,]+\.\d{2}\)),\s+")
+
+
 def _hard_truncate_memo(memo: str) -> str:
     """Truncate unstructured memo text while preserving the order marker when present."""
     if len(memo) <= YNAB_MEMO_LIMIT:
         return memo
 
-    marker_match = re.search(r"(\s*\|\s*Order\s+#[\w-]+)$", memo)
+    marker_match = _ORDER_MARKER_RE.search(memo)
     suffix = marker_match.group(1) if marker_match else ""
     ellipsis = "..."
     available_space = YNAB_MEMO_LIMIT - len(suffix) - len(ellipsis)
@@ -247,6 +256,61 @@ def _hard_truncate_memo(memo: str) -> str:
         return (memo[: YNAB_MEMO_LIMIT - len(ellipsis)] + ellipsis)[:YNAB_MEMO_LIMIT]
 
     return f"{memo[:available_space].rstrip()}{ellipsis}{suffix}"
+
+
+def _parse_single_line_memo(memo: str) -> tuple[str, list[str], str] | None:
+    """Parse a single-line memo of the form '[Partial - ...] Item A ($1.00), ... | Order #123'."""
+    marker_match = _ORDER_MARKER_RE.search(memo)
+    if not marker_match:
+        return None
+
+    order_marker = marker_match.group(1)
+    body = memo[: marker_match.start()].strip()
+
+    partial_prefix = ""
+    partial_match = _PARTIAL_PREFIX_RE.match(body)
+    if partial_match:
+        partial_prefix = f"{partial_match.group(1)} "
+        body = body[partial_match.end() :].strip()
+
+    if not body:
+        return None
+
+    split_body = _PRICED_ITEM_SEP_RE.sub(r"\1\n", body)
+    items = [item.strip() for item in split_body.split("\n") if item.strip()]
+    return partial_prefix, items, order_marker
+
+
+def summarize_single_line_memo_with_ai(memo: str) -> str | None:
+    """Summarize a single-line memo with AI while preserving partial prefix and order marker."""
+    parsed = _parse_single_line_memo(memo)
+    if parsed is None:
+        return None
+
+    partial_prefix, items, order_marker = parsed
+    available_space = YNAB_MEMO_LIMIT - len(partial_prefix) - len(order_marker)
+    if available_space <= 0:
+        return _hard_truncate_memo(memo)
+
+    summary = generate_ai_summary(
+        items=items,
+        order_url=order_marker.strip(),
+        max_length=available_space,
+    )
+    if not summary:
+        return None
+
+    clean_summary = " ".join(summary.split())
+    if not clean_summary:
+        return None
+
+    assembled = f"{partial_prefix}{clean_summary}{order_marker}"
+    return _hard_truncate_memo(assembled)
+
+
+def is_amazon_memo(memo: str) -> bool:
+    """Return True if memo looks like a YNAmazon-generated memo (URL or Order # marker)."""
+    return bool(extract_order_url(memo) or _parse_single_line_memo(memo))
 
 
 def truncate_memo(memo: str) -> str:
@@ -332,46 +396,40 @@ def summarize_memo_with_ai(memo: str, order_url: str) -> str:
     return summary
 
 
-def process_memo(memo: str) -> str:
+def process_memo(memo: str, force_ai: bool = False) -> str:
     """Process a memo using AI summarization if enabled, otherwise use truncation if needed.
 
-    This function handles both markdown and non-markdown memos based on the settings.ynab_use_markdown setting:
-    - If markdown is enabled, it preserves markdown formatting in the output
-    - If markdown is disabled, it strips all markdown formatting
-
-    The processing strategy is:
-    1. If AI summarization is enabled (settings.use_ai_summarization):
-       - Uses OpenAI to generate a concise summary
-       - Preserves markdown formatting if enabled
-       - Ensures the summary fits within YNAB's character limit
-
-    2. If AI summarization is disabled:
-       - Checks if memo exceeds YNAB's character limit
-       - If it does, uses truncation to shorten while preserving important information
-       - If not, returns the original memo
+    This function handles both legacy multi-line memos (with Amazon order URLs) and
+    single-line memos (ending with ``| Order #...``).
 
     Returns:
-        str: The processed memo, either AI-summarized or truncated, with appropriate markdown formatting
+        str: The processed memo, either AI-summarized or truncated
     """
     original_memo = str(memo)
     original_length = len(original_memo)
+    use_ai = force_ai or settings.use_ai_summarization
 
-    # Extract order URL first since we'll need it for both paths
+    # Extract order URL (legacy multi-line format) or order marker (single-line format)
     order_url = extract_order_url(original_memo)
-    if not order_url:
-        logger.warning("No Amazon order URL found in memo")
+    is_single_line = order_url is None and _parse_single_line_memo(original_memo) is not None
+
+    if not order_url and not is_single_line:
+        logger.warning("No Amazon order URL or order marker found in memo")
         return original_memo
 
-    if settings.use_ai_summarization:
+    if use_ai:
         logger.info("Using AI summarization")
-        processed_memo = summarize_memo_with_ai(original_memo, order_url)
+        if order_url:
+            processed_memo: str | None = summarize_memo_with_ai(original_memo, order_url)
+        else:
+            processed_memo = summarize_single_line_memo_with_ai(original_memo)
+
         if processed_memo:
             logger.info(
                 f"Processed memo from {original_length} to {len(processed_memo)} characters using AI"
             )
             return processed_memo
-        else:
-            logger.warning("AI summarization failed, falling back to truncation")
+        logger.warning("AI summarization failed, falling back to truncation")
 
     # If AI summarization is disabled or failed, check if we need truncation
     if original_length > YNAB_MEMO_LIMIT:

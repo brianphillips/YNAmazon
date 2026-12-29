@@ -193,6 +193,15 @@ OPENAI_API_KEY=your-openai-api-key
 # OPENAI_MODEL=gemini-flash-lite-latest
 ```
 
+To retroactively summarize existing Amazon memos already in YNAB (no Amazon login required):
+```bash
+# Preview changes first
+yna summarize-memos --dry-run --min-length 80 --limit 10
+
+# Apply updates interactively (or add --yes to skip prompts)
+yna summarize-memos --since 2026-01-01 --min-length 80
+```
+
 ## Two-Factor Authentication
 
 If your Amazon account has 2FA enabled, set `AMAZON_OTP_SECRET_KEY` to your TOTP secret:
