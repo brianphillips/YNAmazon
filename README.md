@@ -198,8 +198,8 @@ To retroactively summarize existing Amazon memos already in YNAB (no Amazon logi
 # Preview changes first (use --delay to stay under free-tier RPM limits)
 yna summarize-memos --dry-run --min-length 80 --limit 10 --delay 4.5
 
-# Apply updates interactively (or add --yes to skip prompts)
-yna summarize-memos --since 2026-01-01 --min-length 80 --delay 4.5
+# Apply updates interactively (or add --yes to skip prompts; use --since/--until to bound a date range)
+yna summarize-memos --since 2026-09-29 --until 2026-12-29 --min-length 80 --delay 4.5
 ```
 
 ## Two-Factor Authentication

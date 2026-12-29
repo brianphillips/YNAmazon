@@ -250,6 +250,10 @@ def summarize_memos_command(
         str | None,
         Option("--since", help="Only include transactions on or after YYYY-MM-DD"),
     ] = None,
+    until: Annotated[
+        str | None,
+        Option("--until", help="Only include transactions on or before YYYY-MM-DD"),
+    ] = None,
     min_length: Annotated[
         int,
         Option(
@@ -292,11 +296,13 @@ def summarize_memos_command(
     [yellow i]Uses OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL from .env.[/]
     """
     since_date = date.fromisoformat(since) if since else None
+    until_date = date.fromisoformat(until) if until else None
     summarize_existing_memos(
         ynab_config=Configuration(access_token=ynab_api_key),
         budget_id=ynab_budget_id,
         days=days,
         since=since_date,
+        until=until_date,
         min_length=min_length,
         limit=limit,
         delay=delay,

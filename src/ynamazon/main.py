@@ -271,6 +271,7 @@ def summarize_existing_memos(  # noqa: C901
     budget_id: str | None = None,
     days: int | None = None,
     since: date | None = None,
+    until: date | None = None,
     min_length: int = 80,
     limit: int | None = None,
     delay: float = 0.0,
@@ -320,6 +321,7 @@ def summarize_existing_memos(  # noqa: C901
         if t.memo
         and len(t.memo) >= min_length
         and (min_date is None or t.var_date >= min_date)
+        and (until is None or t.var_date <= until)
         and is_amazon_memo(t.memo)
     ]
     candidates.sort(key=lambda t: t.var_date, reverse=True)

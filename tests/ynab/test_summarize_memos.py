@@ -280,3 +280,52 @@ def test_generate_ai_summary_retries_on_transient_errors(monkeypatch) -> None:
     assert result == "Short summary"
     assert mock_client.chat.completions.create.call_count == 2
     mock_sleep.assert_called_once_with(2.0)
+
+
+def test_summarize_existing_memos_filters_by_since_and_until() -> None:
+    payee = Payee.model_construct(id="payee-amazon", name="Amazon", deleted=False)
+    txs = TempYnabTransactions(
+        [
+            _make_transaction(
+                "tx-before",
+                date(2026, 9, 15),
+                ("Before range verbose item description " * 4) + " | Order #111-1111111-1111111",
+            ),
+            _make_transaction(
+                "tx-in-range",
+                date(2026, 10, 20),
+                ("In range verbose item description " * 4) + " | Order #111-2222222-2222222",
+            ),
+            _make_transaction(
+                "tx-after",
+                date(2026, 12, 1),
+                ("After range verbose item description " * 4) + " | Order #111-3333333-3333333",
+            ),
+        ]
+    )
+    mock_payees = MagicMock()
+    mock_payees.get_named_payee.return_value = payee
+
+    with (
+        patch("ynamazon.main.Payees.get_by_budget", return_value=mock_payees),
+        patch("ynamazon.main.TempYnabTransactions.get_by_payee", return_value=txs),
+        patch(
+            "ynamazon.main.process_memo",
+            return_value="Short item | Order #111-2222222-2222222",
+        ),
+        patch("ynamazon.main.update_ynab_transaction") as mock_update,
+    ):
+        result = summarize_existing_memos(
+            ynab_config=Configuration(access_token="test-token"),
+            budget_id="budget-1",
+            since=date(2026, 10, 1),
+            until=date(2026, 11, 15),
+            min_length=80,
+            dry_run=False,
+            non_interactive=True,
+        )
+
+    assert result.ynab_count == 1
+    assert result.updated == 1
+    mock_update.assert_called_once()
+    assert mock_update.call_args.kwargs["transaction"].id == "tx-in-range"
