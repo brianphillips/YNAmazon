@@ -188,6 +188,9 @@ Set in `.env`:
 ```bash
 USE_AI_SUMMARIZATION=true
 OPENAI_API_KEY=your-openai-api-key
+# Optional: use an OpenAI-compatible provider (e.g., Gemini)
+# OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+# OPENAI_MODEL=gemini-flash-lite-latest
 ```
 
 ## Two-Factor Authentication

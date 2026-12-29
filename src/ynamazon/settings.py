@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     amazon_user: EmailStr
     amazon_password: SecretStr
     openai_api_key: SecretApiKey | None = None
+    openai_base_url: str | None = None
+    openai_model: str = "gpt-4o-mini"
 
     ynab_payee_name_to_be_processed: str = "Amazon - Needs Memo"
     ynab_payee_name_processing_completed: str = "Amazon"

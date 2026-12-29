@@ -35,10 +35,14 @@ def _create_openai_client() -> OpenAI | None:  # type: ignore[valid-type]
         logger.error("OpenAI package not installed")
         return None
 
-    return OpenAI(
-        api_key=settings.openai_api_key.get_secret_value(),
-        default_headers={"User-Agent": USER_AGENT},
-    )
+    client_kwargs: dict[str, object] = {
+        "api_key": settings.openai_api_key.get_secret_value(),
+        "default_headers": {"User-Agent": USER_AGENT},
+    }
+    if settings.openai_base_url and settings.openai_base_url.strip():
+        client_kwargs["base_url"] = settings.openai_base_url.strip()
+
+    return OpenAI(**client_kwargs)
 
 
 def generate_ai_summary(
@@ -88,10 +92,12 @@ def generate_ai_summary(
     # Add the items to the prompt
     full_prompt = f"{user_prompt}\n\nOrder Details:\n{items_text}"
 
+    model = settings.openai_model.strip() or "gpt-4o-mini"
+
     try:
         # Get the response from OpenAI
         response = client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=model,
             messages=[
                 {"role": "system", "content": AMAZON_SUMMARY_SYSTEM_PROMPT},
                 {"role": "user", "content": full_prompt},
