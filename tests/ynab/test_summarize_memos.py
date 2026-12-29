@@ -8,7 +8,7 @@ from ynab.models.hybrid_transaction import HybridTransaction
 from ynab.models.payee import Payee
 from ynab.models.transaction_cleared_status import TransactionClearedStatus
 
-from ynamazon.main import summarize_existing_memos
+from ynamazon.main import _render_memo_diff, summarize_existing_memos
 from ynamazon.settings import settings
 from ynamazon.ynab_memo import YNAB_MEMO_LIMIT, is_amazon_memo, process_memo
 from ynamazon.ynab_transactions import TempYnabTransaction, TempYnabTransactions
@@ -168,3 +168,10 @@ def test_summarize_existing_memos_updates_when_non_interactive() -> None:
     assert result.skipped == 0
     mock_update.assert_called_once()
     assert mock_update.call_args.kwargs["memo"] == "Concise item | Order #111-5555555-5555555"
+
+
+def test_render_memo_diff_separates_single_line_memos() -> None:
+    diff = _render_memo_diff("Old long memo | Order #123", "Short memo | Order #123")
+    lines = diff.splitlines()
+    assert "-Old long memo | Order #123" in lines
+    assert "+Short memo | Order #123" in lines

@@ -49,6 +49,20 @@ class SyncResult:
     errors: list[str] = field(default_factory=list)
 
 
+def _render_memo_diff(current: str, proposed: str) -> str:
+    """Build a unified diff between two memos, ensuring trailing newlines so lines don't glue."""
+    current_lines = f"{current}\n".splitlines(keepends=True) if current else []
+    proposed_lines = f"{proposed}\n".splitlines(keepends=True) if proposed else []
+    return "".join(
+        unified_diff(
+            current_lines,
+            proposed_lines,
+            fromfile="current",
+            tofile="proposed",
+        )
+    )
+
+
 # TODO: reduce complexity of this function
 def process_transactions(  # noqa: C901
     amazon_config: AmazonConfig | None = None,
@@ -197,15 +211,9 @@ def process_transactions(  # noqa: C901
             console.print("[bold yellow]DRY RUN: Would update this transaction[/]")
             current = ynab_tran.memo or ""
             if current != memo_text:
-                diff = unified_diff(
-                    current.splitlines(keepends=True),
-                    memo_text.splitlines(keepends=True),
-                    fromfile="current",
-                    tofile="proposed",
-                )
-                diff_text = "".join(diff)
+                diff_text = _render_memo_diff(current, memo_text)
                 if diff_text:
-                    console.print(Syntax(diff_text, "diff", theme="monokai"))
+                    console.print(Syntax(diff_text, "diff", theme="monokai", word_wrap=True))
                 else:
                     console.print("[dim]No changes[/]")
             else:
@@ -333,16 +341,9 @@ def summarize_existing_memos(  # noqa: C901
             continue
 
         result.matched += 1
-        diff_text = "".join(
-            unified_diff(
-                current_memo.splitlines(keepends=True),
-                new_memo.splitlines(keepends=True),
-                fromfile="current",
-                tofile="proposed",
-            )
-        )
+        diff_text = _render_memo_diff(current_memo, new_memo)
         if diff_text:
-            console.print(Syntax(diff_text, "diff", theme="monokai"))
+            console.print(Syntax(diff_text, "diff", theme="monokai", word_wrap=True))
 
         if dry_run:
             console.print("[bold yellow]DRY RUN: Would update this transaction[/]\n")
